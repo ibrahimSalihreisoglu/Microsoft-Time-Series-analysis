@@ -22,12 +22,15 @@ This repository contains an end-to-end **time series analysis and forecasting** 
 
 ---
 
+## Run
+
+Run from the repository root in R after installing the packages listed at the top of `analysis.R`. The script reads `MSFT Geçmiş Verileri.xlsx` from the current directory by default. To use another location, set `MSFT_DATA_PATH` before running the script.
+
 ## Workflow
 1. **Load data** from Excel (`readxl`)
 2. **Preprocess**
-   - parse dates (`tarih`)
-   - convert `close` to numeric (comma → dot if needed)
-   - sort by date, convert to `xts`
+   - parse dates (`tarih`), convert `close` to numeric, remove invalid rows and duplicate dates
+   - sort by date and convert to `xts`
 3. **Exploratory analysis**
    - time series plot
    - monthly summary stats + boxplots
@@ -36,11 +39,12 @@ This repository contains an end-to-end **time series analysis and forecasting** 
    - normality checks (Histogram, QQ plot, Jarque–Bera, Shapiro sample)
    - stationarity (ADF / KPSS)
    - trend (Mann–Kendall)
-   - seasonality check (Kruskal–Wallis + ACF/PACF)
+   - calendar-month seasonality check (Kruskal–Wallis) + ACF/PACF
 5. **Decomposition** (additive)
 6. **Forecasting**
+   - linear, quadratic and exponential trend models evaluated on a chronological 80/20 holdout
    - Holt’s method + residual diagnostics (`checkresiduals`)
-   - forecast horizon: 20–21 steps
+   - 252 observations represent an approximate trading year; 20–21 step forecasts are trading sessions, not calendar days
 
 ---
 
