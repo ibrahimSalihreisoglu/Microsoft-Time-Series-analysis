@@ -16,15 +16,22 @@ library(Kendall)
 # 2) VERi
 ##############################
 
-data <- read_excel("C:/Users/MONSTER/OneDrive - Dokuz Eylül Üniversitesi/Masaüstü/MSFT Geçmiş Verileri.xlsx")
+data_path <- Sys.getenv("MSFT_DATA_PATH", "MSFT Geçmiş Verileri.xlsx")
+if (!file.exists(data_path)) {
+  stop("Excel file not found. Set MSFT_DATA_PATH or place the workbook in the project root.")
+}
+data <- read_excel(data_path)
 
 names(data) <- c("tarih", "close", "acilis", "yuksek", "dusuk", "hacim", "fark_yuzde")
 
 data$tarih <- as.Date(data$tarih, format = "%d.%m.%Y")
 
-data$close <- as.numeric(gsub(",", ".", data$close))
+data$close <- as.numeric(gsub(",", ".", as.character(data$close)))
 
-data <- data[order(data$tarih), ]
+data <- data %>%
+  filter(!is.na(tarih), !is.na(close)) %>%
+  arrange(tarih) %>%
+  distinct(tarih, .keep_all = TRUE)
 msft_close <- xts(data$close, order.by = data$tarih)
 plot(msft_close,
      main = "MSFT - Kapanış (Şimdi) Günlük Zaman Serisi",
@@ -35,7 +42,8 @@ plot(msft_close,
 ##############################
 
 Y <- data$close
-Y_ts <- ts(Y,frequency = 21)
+# 252 trading sessions approximate one trading year; this is not a 21-day seasonal cycle.
+Y_ts <- ts(Y, frequency = 252)
 
 data$ay <- format(data$tarih, "%Y-%m")   
 
@@ -65,7 +73,7 @@ is_outlier <- function(x) {
 }
 
 data <- data %>%
-  mutate(ay = format(as.Date(date), "%Y-%m"))
+  mutate(ay = format(as.Date(tarih), "%Y-%m"))
 
 outlier_summary <- data %>%
   group_by(ay) %>%
@@ -85,7 +93,7 @@ hist(data$close,
      xlab = "Fiyat")
 
 jarque.bera.test(data$close)
-shapiro.test(sample(data$close))   
+shapiro.test(sample(data$close, size = min(5000, nrow(data))))   
 qqnorm(data$close, main = "QQ Plot – MSFT Close")
 qqline(data$close, col="red")
 adf.test(data$close)
@@ -140,8 +148,9 @@ print(mk_result)
 MannKendall(Y_ts)  
 
 
-gun_ay <- cycle(Y_ts)                  
-kw_result <- kruskal.test(as.numeric(Y_ts) ~ as.factor(gun_ay))
+# Seasonality is tested by calendar month, not by the cycle index of a 252-day ts object.
+data$ay_num <- as.integer(format(data$tarih, "%m"))
+kw_result <- kruskal.test(close ~ as.factor(ay_num), data = data)
 kw_result
 
 adf.test(Y_ts)              
@@ -167,9 +176,17 @@ df <- data %>%
 
 # =========================
 # =========================
-m_lin  <- lm(y ~ t, data=df)
-m_quad <- lm(y ~ t + I(t^2), data=df)
-m_exp  <- lm(log(y) ~ t, data=df)   
+# Kronolojik holdout: metrikler egitim verisi uzerinde degil, sonraki donemde hesaplanir.
+split_idx <- floor(nrow(df) * 0.8)
+if (split_idx < 10 || split_idx >= nrow(df)) {
+  stop("Not enough observations for an 80/20 chronological split.")
+}
+train_df <- df[1:split_idx, ]
+test_df <- df[(split_idx + 1):nrow(df), ]
+
+m_lin  <- lm(y ~ t, data=train_df)
+m_quad <- lm(y ~ t + I(t^2), data=train_df)
+m_exp  <- lm(log(y) ~ t, data=train_df)
 
 # =========================
 # =========================
@@ -182,21 +199,21 @@ pred_y <- function(m, data, exp_back=FALSE){
   p
 }
 
-sum_tab <- function(m, pred_vec){
+sum_tab <- function(m, pred_vec, actual){
   s <- summary(m)
   data.frame(
-    R2        = s$r.squared,
-    Adj_R2    = s$adj.r.squared,
+    Train_R2 = s$r.squared,
+    Train_Adj_R2 = s$adj.r.squared,
     max_p_coef = max(s$coefficients[,4], na.rm=TRUE),
-    RMSE      = rmse(df$y, pred_vec),
-    MAPE      = mape(df$y, pred_vec)
+    Test_RMSE = rmse(actual, pred_vec),
+    Test_MAPE = mape(actual, pred_vec)
   )
 }
 
 tab <- rbind(
-  cbind(Model="Linear",      sum_tab(m_lin,  pred_y(m_lin, df))),
-  cbind(Model="Quadratic",   sum_tab(m_quad, pred_y(m_quad, df))),
-  cbind(Model="Exponential", sum_tab(m_exp,  pred_y(m_exp,  df, exp_back=TRUE)))
+  cbind(Model="Linear",      sum_tab(m_lin,  pred_y(m_lin, test_df), test_df$y)),
+  cbind(Model="Quadratic",   sum_tab(m_quad, pred_y(m_quad, test_df), test_df$y)),
+  cbind(Model="Exponential", sum_tab(m_exp,  pred_y(m_exp, test_df, exp_back=TRUE), test_df$y))
 )
 
 print(tab)
@@ -205,14 +222,16 @@ print(tab)
 # =========================
 next_bdays <- function(last_date, h){
   cand <- seq.Date(last_date + 1, by="day", length.out=h*3)
-  cand[!(weekdays(cand) %in% c("Saturday","Sunday"))][1:h]
+  cand[!(as.POSIXlt(cand)$wday %in% c(0, 6))][1:h]
 }
 
 h <- 21
 future_dates <- next_bdays(max(df$tarih), h)
 future_df <- data.frame(t = (nrow(df)+1):(nrow(df)+h))
 
-PI  <- predict(m_quad, newdata=future_df, interval="prediction", level=0.95)
+# Forecast modeli, gelecek tahmini icin tum gozlemlerle yeniden egitilir.
+m_quad_full <- lm(y ~ t + I(t^2), data=df)
+PI  <- predict(m_quad_full, newdata=future_df, interval="prediction", level=0.95)
 fit <- PI[,"fit"]; lo <- PI[,"lwr"]; hi <- PI[,"upr"]
 
 future_table <- data.frame(
@@ -246,7 +265,7 @@ SSE_vec <- numeric(length(alphas))
 
 # Holt'un trendli modeli 
 for(i in seq_along(alphas)) {
-  fit_i <- holt(Y_ts, seasonal = "additive", alpha = alphas[i])
+  fit_i <- holt(Y_ts, alpha = alphas[i])
   
   SSE_vec[i] <- sum(residuals(fit_i)^2, na.rm = TRUE)
 }
