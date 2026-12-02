@@ -176,9 +176,17 @@ df <- data %>%
 
 # =========================
 # =========================
-m_lin  <- lm(y ~ t, data=df)
-m_quad <- lm(y ~ t + I(t^2), data=df)
-m_exp  <- lm(log(y) ~ t, data=df)   
+# Kronolojik holdout: metrikler egitim verisi uzerinde degil, sonraki donemde hesaplanir.
+split_idx <- floor(nrow(df) * 0.8)
+if (split_idx < 10 || split_idx >= nrow(df)) {
+  stop("Not enough observations for an 80/20 chronological split.")
+}
+train_df <- df[1:split_idx, ]
+test_df <- df[(split_idx + 1):nrow(df), ]
+
+m_lin  <- lm(y ~ t, data=train_df)
+m_quad <- lm(y ~ t + I(t^2), data=train_df)
+m_exp  <- lm(log(y) ~ t, data=train_df)
 
 # =========================
 # =========================
@@ -191,21 +199,21 @@ pred_y <- function(m, data, exp_back=FALSE){
   p
 }
 
-sum_tab <- function(m, pred_vec){
+sum_tab <- function(m, pred_vec, actual){
   s <- summary(m)
   data.frame(
-    R2        = s$r.squared,
-    Adj_R2    = s$adj.r.squared,
+    Train_R2 = s$r.squared,
+    Train_Adj_R2 = s$adj.r.squared,
     max_p_coef = max(s$coefficients[,4], na.rm=TRUE),
-    RMSE      = rmse(df$y, pred_vec),
-    MAPE      = mape(df$y, pred_vec)
+    Test_RMSE = rmse(actual, pred_vec),
+    Test_MAPE = mape(actual, pred_vec)
   )
 }
 
 tab <- rbind(
-  cbind(Model="Linear",      sum_tab(m_lin,  pred_y(m_lin, df))),
-  cbind(Model="Quadratic",   sum_tab(m_quad, pred_y(m_quad, df))),
-  cbind(Model="Exponential", sum_tab(m_exp,  pred_y(m_exp,  df, exp_back=TRUE)))
+  cbind(Model="Linear",      sum_tab(m_lin,  pred_y(m_lin, test_df), test_df$y)),
+  cbind(Model="Quadratic",   sum_tab(m_quad, pred_y(m_quad, test_df), test_df$y)),
+  cbind(Model="Exponential", sum_tab(m_exp,  pred_y(m_exp, test_df, exp_back=TRUE), test_df$y))
 )
 
 print(tab)
@@ -221,7 +229,9 @@ h <- 21
 future_dates <- next_bdays(max(df$tarih), h)
 future_df <- data.frame(t = (nrow(df)+1):(nrow(df)+h))
 
-PI  <- predict(m_quad, newdata=future_df, interval="prediction", level=0.95)
+# Forecast modeli, gelecek tahmini icin tum gozlemlerle yeniden egitilir.
+m_quad_full <- lm(y ~ t + I(t^2), data=df)
+PI  <- predict(m_quad_full, newdata=future_df, interval="prediction", level=0.95)
 fit <- PI[,"fit"]; lo <- PI[,"lwr"]; hi <- PI[,"upr"]
 
 future_table <- data.frame(
