@@ -28,7 +28,10 @@ data$tarih <- as.Date(data$tarih, format = "%d.%m.%Y")
 
 data$close <- as.numeric(gsub(",", ".", as.character(data$close)))
 
-data <- data[order(data$tarih), ]
+data <- data %>%
+  filter(!is.na(tarih), !is.na(close)) %>%
+  arrange(tarih) %>%
+  distinct(tarih, .keep_all = TRUE)
 msft_close <- xts(data$close, order.by = data$tarih)
 plot(msft_close,
      main = "MSFT - Kapanış (Şimdi) Günlük Zaman Serisi",
@@ -90,7 +93,7 @@ hist(data$close,
      xlab = "Fiyat")
 
 jarque.bera.test(data$close)
-shapiro.test(sample(data$close))   
+shapiro.test(sample(data$close, size = min(5000, nrow(data))))   
 qqnorm(data$close, main = "QQ Plot – MSFT Close")
 qqline(data$close, col="red")
 adf.test(data$close)
@@ -211,7 +214,7 @@ print(tab)
 # =========================
 next_bdays <- function(last_date, h){
   cand <- seq.Date(last_date + 1, by="day", length.out=h*3)
-  cand[!(weekdays(cand) %in% c("Saturday","Sunday"))][1:h]
+  cand[!(as.POSIXlt(cand)$wday %in% c(0, 6))][1:h]
 }
 
 h <- 21
@@ -252,7 +255,7 @@ SSE_vec <- numeric(length(alphas))
 
 # Holt'un trendli modeli 
 for(i in seq_along(alphas)) {
-  fit_i <- holt(Y_ts, seasonal = "additive", alpha = alphas[i])
+  fit_i <- holt(Y_ts, alpha = alphas[i])
   
   SSE_vec[i] <- sum(residuals(fit_i)^2, na.rm = TRUE)
 }
