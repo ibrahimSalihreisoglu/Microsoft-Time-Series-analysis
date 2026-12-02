@@ -16,13 +16,17 @@ library(Kendall)
 # 2) VERi
 ##############################
 
-data <- read_excel("C:/Users/MONSTER/OneDrive - Dokuz Eylül Üniversitesi/Masaüstü/MSFT Geçmiş Verileri.xlsx")
+data_path <- Sys.getenv("MSFT_DATA_PATH", "MSFT Geçmiş Verileri.xlsx")
+if (!file.exists(data_path)) {
+  stop("Excel file not found. Set MSFT_DATA_PATH or place the workbook in the project root.")
+}
+data <- read_excel(data_path)
 
 names(data) <- c("tarih", "close", "acilis", "yuksek", "dusuk", "hacim", "fark_yuzde")
 
 data$tarih <- as.Date(data$tarih, format = "%d.%m.%Y")
 
-data$close <- as.numeric(gsub(",", ".", data$close))
+data$close <- as.numeric(gsub(",", ".", as.character(data$close)))
 
 data <- data[order(data$tarih), ]
 msft_close <- xts(data$close, order.by = data$tarih)
@@ -35,7 +39,8 @@ plot(msft_close,
 ##############################
 
 Y <- data$close
-Y_ts <- ts(Y,frequency = 21)
+# 252 trading sessions approximate one trading year; this is not a 21-day seasonal cycle.
+Y_ts <- ts(Y, frequency = 252)
 
 data$ay <- format(data$tarih, "%Y-%m")   
 
@@ -65,7 +70,7 @@ is_outlier <- function(x) {
 }
 
 data <- data %>%
-  mutate(ay = format(as.Date(date), "%Y-%m"))
+  mutate(ay = format(as.Date(tarih), "%Y-%m"))
 
 outlier_summary <- data %>%
   group_by(ay) %>%
@@ -140,8 +145,9 @@ print(mk_result)
 MannKendall(Y_ts)  
 
 
-gun_ay <- cycle(Y_ts)                  
-kw_result <- kruskal.test(as.numeric(Y_ts) ~ as.factor(gun_ay))
+# Seasonality is tested by calendar month, not by the cycle index of a 252-day ts object.
+data$ay_num <- as.integer(format(data$tarih, "%m"))
+kw_result <- kruskal.test(close ~ as.factor(ay_num), data = data)
 kw_result
 
 adf.test(Y_ts)              
