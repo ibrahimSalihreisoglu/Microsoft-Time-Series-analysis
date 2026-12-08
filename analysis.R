@@ -18,13 +18,24 @@ library(Kendall)
 
 data_path <- Sys.getenv("MSFT_DATA_PATH", "MSFT Geçmiş Verileri.xlsx")
 if (!file.exists(data_path)) {
-  stop("Excel file not found. Set MSFT_DATA_PATH or place the workbook in the project root.")
+  stop("Data file not found. Set MSFT_DATA_PATH to an Excel or CSV file.")
 }
-data <- read_excel(data_path)
-
-names(data) <- c("tarih", "close", "acilis", "yuksek", "dusuk", "hacim", "fark_yuzde")
-
-data$tarih <- as.Date(data$tarih, format = "%d.%m.%Y")
+if (grepl("\\.csv$", data_path, ignore.case = TRUE)) {
+  data <- read.csv(data_path, stringsAsFactors = FALSE, check.names = FALSE)
+} else {
+  data <- read_excel(data_path)
+}
+if (!all(c("tarih", "close") %in% names(data))) {
+  if (ncol(data) != 7) stop("Input must contain tarih/close columns or the expected seven-column workbook layout.")
+  names(data) <- c("tarih", "close", "acilis", "yuksek", "dusuk", "hacim", "fark_yuzde")
+}
+if (inherits(data$tarih, "Date")) {
+  data$tarih <- as.Date(data$tarih)
+} else {
+  parsed_date <- as.Date(as.character(data$tarih), format = "%d.%m.%Y")
+  if (all(is.na(parsed_date))) parsed_date <- as.Date(as.character(data$tarih))
+  data$tarih <- parsed_date
+}
 
 data$close <- as.numeric(gsub(",", ".", as.character(data$close)))
 
@@ -100,18 +111,12 @@ adf.test(data$close)
 dev.off()
 ######################################
 n <- length(Y)
-group <- rep(c("ilk_yari", "ikinci_yari"), each = n/2)
-Y_cut <- Y[1:(2 * floor(n/2))]  
-# Levene testi
-leveneTest(Y_cut ~ as.factor(group))
-
-n <- length(Y)
-
-group1 <- Y[1:round(n*0.4)]   
-group2 <- Y[(round(n*0.4)+1):n]   
-
-leveneTest(c(group1, group2), 
-           group = factor(c(rep(1, length(group1)), rep(2, length(group2)))))  
+# Levene testi: kronolojik ilk %50 ve son %50 grupları (tek sayıda gözlem güvenli).
+split_point <- floor(n / 2)
+if (split_point >= 2 && (n - split_point) >= 2) {
+  period_group <- factor(c(rep("ilk_yari", split_point), rep("ikinci_yari", n - split_point)))
+  print(leveneTest(Y ~ period_group))
+}  
 
 
 
@@ -133,9 +138,12 @@ if(abs(lambda_val - 1) < 0.5) {
 
 
 # Additive decomposition 
-decomp_add <- decompose(Y_ts)
-
-plot(decomp_add)
+if (length(Y_ts) >= 2 * frequency(Y_ts)) {
+  decomp_add <- decompose(Y_ts)
+  plot(decomp_add)
+} else {
+  message("Decomposition skipped: at least two complete frequency cycles are required.")
+}
 
 
 ##############################
